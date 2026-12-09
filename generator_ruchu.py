@@ -1,3 +1,4 @@
+import os
 import time
 import random
 import threading
@@ -27,20 +28,24 @@ class SpineLeafTopo(Topo):
                 self.addLink(spine, leaf, bw=20, delay='1ms')
 
 
-def start_receivers(net):
-    procs = []
+def ensure_receivers(net, recv_procs, devnull):
+    restarted = False
     for h in net.hosts:
-        procs.append(h.popen("ITGRecv"))
-    time.sleep(2)
-    return procs
+        proc = recv_procs.get(h)
+        if proc is None or proc.poll() is not None:
+            recv_procs[h] = h.popen("ITGRecv", stdout=devnull, stderr=devnull)
+            restarted = True
+    if restarted:
+        time.sleep(1.5)
 
 
-def long_flows_worker(net, stop_event, target_flows=16):
+def long_flows_worker(net, recv_procs, devnull, stop_event, target_flows=16):
     hosts = net.hosts
     long_procs = []
     port_offset = 0
 
     while not stop_event.is_set():
+        ensure_receivers(net, recv_procs, devnull)
         long_procs = [p for p in long_procs if p.poll() is None]
 
         while len(long_procs) < target_flows and not stop_event.is_set():
@@ -59,7 +64,7 @@ def long_flows_worker(net, stop_event, target_flows=16):
                     dst.IP(), port, duration
                 )
 
-            long_procs.append(src.popen(cmd))
+            long_procs.append(src.popen(cmd, stdout=devnull, stderr=devnull))
             stop_event.wait(0.2)
 
         stop_event.wait(2.0)
@@ -69,9 +74,10 @@ def long_flows_worker(net, stop_event, target_flows=16):
             p.terminate()
 
 
-def short_flows_worker(net, stop_event):
+def short_flows_worker(net, devnull, stop_event):
     hosts = net.hosts
     short_procs = []
+    port_offset = 0
 
     while not stop_event.is_set():
         short_procs = [p for p in short_procs if p.poll() is None]
@@ -80,7 +86,8 @@ def short_flows_worker(net, stop_event):
         proto = random.choice(['TCP', 'UDP'])
         duration = random.randint(2000, 6000)
         rate = random.randint(30, 100)
-        port = random.randint(20000, 60000)
+        port = 20000 + (port_offset % 10000)
+        port_offset += 1
 
         if proto == 'TCP':
             cmd = "ITGSend -T TCP -a {} -rp {} -u 128 1400 -E {} -t {}".format(
@@ -91,7 +98,7 @@ def short_flows_worker(net, stop_event):
                 dst.IP(), port, rate, duration
             )
 
-        short_procs.append(src.popen(cmd))
+        short_procs.append(src.popen(cmd, stdout=devnull, stderr=devnull))
         stop_event.wait(random.uniform(1.0, 2.5))
 
     for p in short_procs:
@@ -115,11 +122,17 @@ if __name__ == '__main__':
     time.sleep(5)
     net.pingAll()
 
-    recv_procs = start_receivers(net)
+    devnull = open(os.devnull, 'w')
+    recv_procs = {}
+    ensure_receivers(net, recv_procs, devnull)
 
     stop_event = threading.Event()
-    elephant_thread = threading.Thread(target=long_flows_worker, args=(net, stop_event, 16))
-    mice_thread = threading.Thread(target=short_flows_worker, args=(net, stop_event))
+    elephant_thread = threading.Thread(
+        target=long_flows_worker, args=(net, recv_procs, devnull, stop_event, 16)
+    )
+    mice_thread = threading.Thread(
+        target=short_flows_worker, args=(net, devnull, stop_event)
+    )
 
     elephant_thread.start()
     mice_thread.start()
@@ -131,7 +144,8 @@ if __name__ == '__main__':
     elephant_thread.join()
     mice_thread.join()
 
-    for p in recv_procs:
+    for p in recv_procs.values():
         if p.poll() is None:
             p.terminate()
+    devnull.close()
     net.stop()
