@@ -35,6 +35,10 @@ Scenariusz badawczy zostanie zweryfikowany z użyciem topologii Spine-Leaf, któ
 
 ![Obrazek poglądowy topologii](topo.png)
 
+## Generatory ruchu
+
+Skrypt generator_ruchu.py uruchamia w środowisku Mininet topologię ze sztucznymi ograniczeniami przepustowości oraz opóźnień łączy (TCLink). Po weryfikacji łączności w tle uruchamiany jest generator ruchu oparty na narzędziu D-ITG, który utrzymuje odnawialną pulę długotrwałych i krótkich przepływów. Pozwala to odwzorować realny ruch sieciowy, stanowiąc punkt odniesienia do dalszych badań. Zamknięcie konsoli automatycznie kończy wszystkie uruchomione wątki i procesy w tle. 
+
 ---
 
 ## Zespół projektowy
